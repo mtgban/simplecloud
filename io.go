@@ -39,6 +39,32 @@ func cleanPath(path string) string {
 	return before
 }
 
+// compression is a codec InitReader and InitWriter apply to a key.
+type compression int
+
+const (
+	compressNone compression = iota
+	compressGzip
+	compressBzip2
+	compressXZ
+)
+
+// compressionFor returns the codec a key's extension selects. It is the only
+// place the extensions are listed, so InitReader and InitWriter cannot
+// disagree about which keys are compressed.
+func compressionFor(key string) compression {
+	switch {
+	case strings.HasSuffix(key, ".xz"):
+		return compressXZ
+	case strings.HasSuffix(key, ".bz2"):
+		return compressBzip2
+	case strings.HasSuffix(key, ".gz"):
+		return compressGzip
+	default:
+		return compressNone
+	}
+}
+
 // multiCloser composes an io.Reader or io.Writer with multiple Closers that
 // must all be closed in order. It is used internally by InitReader and
 // InitWriter to close both the compression layer and the underlying storage
@@ -94,27 +120,25 @@ func InitReader(ctx context.Context, bucket Reader, path string) (io.ReadCloser,
 	}
 
 	var decoder io.ReadCloser
-	if strings.HasSuffix(key, ".xz") {
+	switch compressionFor(key) {
+	case compressNone:
+		return reader, nil
+	case compressXZ:
 		xzReader, err := xzReader.NewReader(reader, 0)
 		if err != nil {
 			reader.Close()
 			return nil, fmt.Errorf("simplecloud: init xz decoder for %q: %w", key, err)
 		}
 		decoder = io.NopCloser(xzReader)
-	} else if strings.HasSuffix(key, ".bz2") {
-		bz2Reader := bzip2.NewReader(reader)
-		decoder = io.NopCloser(bz2Reader)
-	} else if strings.HasSuffix(key, ".gz") {
+	case compressBzip2:
+		decoder = io.NopCloser(bzip2.NewReader(reader))
+	case compressGzip:
 		gzipReader, err := gzip.NewReader(reader)
 		if err != nil {
 			reader.Close()
 			return nil, fmt.Errorf("simplecloud: init gzip decoder for %q: %w", key, err)
 		}
 		decoder = gzipReader
-	}
-
-	if decoder == nil {
-		return reader, nil
 	}
 
 	return &multiCloser{
@@ -142,7 +166,10 @@ func InitWriter(ctx context.Context, bucket Writer, path string) (io.WriteCloser
 	}
 
 	var encoder io.WriteCloser
-	if strings.HasSuffix(key, ".xz") {
+	switch compressionFor(key) {
+	case compressNone:
+		return writer, nil
+	case compressXZ:
 		xzWriter, err := xz.NewWriter(writer)
 		if err != nil {
 			// Close would commit an empty object on the cloud backends, since
@@ -151,21 +178,16 @@ func InitWriter(ctx context.Context, bucket Writer, path string) (io.WriteCloser
 			return nil, fmt.Errorf("simplecloud: init xz encoder for %q: %w", key, err)
 		}
 		encoder = xzWriter
-	} else if strings.HasSuffix(key, ".bz2") {
+	case compressBzip2:
 		bz2Writer, err := bzip2Writer.NewWriter(writer, nil)
 		if err != nil {
-			// See the xz branch: Close would publish an empty object.
+			// See the xz case: Close would publish an empty object.
 			err = errors.Join(err, abortWrite(writer))
 			return nil, fmt.Errorf("simplecloud: init bzip2 encoder for %q: %w", key, err)
 		}
 		encoder = bz2Writer
-	} else if strings.HasSuffix(key, ".gz") {
-		gzipWriter := gzip.NewWriter(writer)
-		encoder = gzipWriter
-	}
-
-	if encoder == nil {
-		return writer, nil
+	case compressGzip:
+		encoder = gzip.NewWriter(writer)
 	}
 
 	return &multiCloser{
