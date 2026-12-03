@@ -569,9 +569,11 @@ func TestB2Bucket_FailedUploadReturnsError(t *testing.T) {
 
 // largeFileTransport lets blazer start a large file against refusingB2, whose
 // /upload then refuses the part, and answers b2_cancel_large_file itself,
-// recording whether that request carried a deadline.
+// recording whether that request carried a deadline. With refuseCancel it
+// refuses the cancel too.
 type largeFileTransport struct {
 	cancelled, hadDeadline atomic.Bool
+	refuseCancel           bool
 }
 
 func (l *largeFileTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -585,6 +587,14 @@ func (l *largeFileTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 		_, ok := r.Context().Deadline()
 		l.hadDeadline.Store(ok)
 		l.cancelled.Store(true)
+		if l.refuseCancel {
+			return &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"status": 400, "code": "bad_request", "message": "cancel refused"}`)),
+				Request:    r,
+			}, nil
+		}
 		body = `{"fileId": "file"}`
 	default:
 		return http.DefaultTransport.RoundTrip(r)
@@ -616,6 +626,44 @@ func TestB2Bucket_CancelLargeFileHasDeadline(t *testing.T) {
 	if !transport.hadDeadline.Load() {
 		t.Error("b2_cancel_large_file context has no deadline")
 	}
+}
+
+// TestB2Bucket_FailedCancelIsReported pins that a b2_cancel_large_file B2
+// refuses reaches the caller, from Abort and from Close alike. Dropping it
+// would hide exactly the failure that leaves billable parts behind.
+func TestB2Bucket_FailedCancelIsReported(t *testing.T) {
+	// The source fails after its first ten bytes have started a large file,
+	// so Copy aborts.
+	t.Run("abort", func(t *testing.T) {
+		transport := &largeFileTransport{refuseCancel: true}
+		bucket, _ := refusingB2(t, b2.Transport(transport), tinyChunks)
+		_, err := simplecloud.Copy(ctx, failingBucket{}, bucket, "src.txt", "dst.txt")
+		if !transport.cancelled.Load() {
+			t.Fatal("b2_cancel_large_file was not called")
+		}
+		if err == nil || !strings.Contains(err.Error(), "cancel refused") {
+			t.Errorf("Copy error = %v, want one carrying the refused cancel", err)
+		}
+	})
+
+	// The part upload is refused, which blazer reports at Close.
+	t.Run("close", func(t *testing.T) {
+		transport := &largeFileTransport{refuseCancel: true}
+		bucket, _ := refusingB2(t, b2.Transport(transport), tinyChunks)
+		w, err := bucket.NewWriter(ctx, "dst.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The refused part may surface here or at Close.
+		io.WriteString(w, "large payload")
+		err = w.Close()
+		if !transport.cancelled.Load() {
+			t.Fatal("b2_cancel_large_file was not called")
+		}
+		if err == nil || !strings.Contains(err.Error(), "cancel refused") {
+			t.Errorf("Close error = %v, want one carrying the refused cancel", err)
+		}
+	})
 }
 
 // TestB2Bucket_UnrecordedPanicIsRaised pins the other side: a panic inside

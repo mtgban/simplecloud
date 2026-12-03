@@ -10,6 +10,7 @@ package simplecloud
 
 import (
 	"context"
+	"errors"
 	"io"
 	"iter"
 	"time"
@@ -148,20 +149,31 @@ func abortWrite(w io.WriteCloser) error {
 type cancelWriter struct {
 	io.WriteCloser
 	cancel context.CancelFunc
+
+	// cleanupErr, when set, reports how the client's own cleanup of a failed
+	// upload went. It is read only once the underlying Close has returned.
+	cleanupErr func() error
 }
 
-// Close commits the object, then releases the context.
+// Close commits the object, then releases the context. A failed cleanup of
+// the upload is joined onto the close error.
 func (w *cancelWriter) Close() error {
 	err := w.WriteCloser.Close()
 	w.cancel()
+	if w.cleanupErr != nil {
+		err = errors.Join(err, w.cleanupErr())
+	}
 	return err
 }
 
 // Abort cancels the context so the client discards the upload, then releases
 // the underlying writer. The close error is expected after cancellation and is
-// not reported.
+// not reported, but a failed cleanup is: it can leave billable parts behind.
 func (w *cancelWriter) Abort() error {
 	w.cancel()
 	w.WriteCloser.Close()
+	if w.cleanupErr != nil {
+		return w.cleanupErr()
+	}
 	return nil
 }

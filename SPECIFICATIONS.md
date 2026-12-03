@@ -205,6 +205,19 @@ when a compressor fails to construct over an already-opened storage stream.
 A destination that does not implement `Aborter` is closed instead and
 retains whatever was written. This is stated, not silently assumed.
 
+Which abort failures can be reported depends on what the client exposes:
+
+- **B2** reports a failed `b2_cancel_large_file`, from `Abort` and from
+  `Close` after a failed upload alike, since either can leave an unfinished
+  large file behind. blazer hands the result to the `WithCancelOnError`
+  callback, and `Close` waits for that callback.
+- **S3** cannot. `manager.Uploader` issues `AbortMultipartUpload` itself and
+  discards its error, so `Abort` returns nil whether or not the parts were
+  removed. `feature/s3/transfermanager` reports it; see `todo/003`.
+- **GCS** has nothing to report: an abandoned resumable upload leaves nothing
+  billable (below).
+- **Local** reports a failed `os.Remove`.
+
 For a compressed destination, `multiCloser.Abort` deliberately skips the
 compression layer — flushing it would only finish framing a partial
 object — and aborts the underlying storage stream, which is always last in
