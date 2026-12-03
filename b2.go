@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Backblaze/blazer/b2"
+	"github.com/Backblaze/blazer/base"
 )
 
 // b2CancelTimeout bounds the b2_cancel_large_file request for a failed large
@@ -16,7 +18,8 @@ import (
 // small request, not a transfer.
 const b2CancelTimeout = time.Minute
 
-// B2Bucket implements Reader and Writer for a Backblaze B2 bucket.
+// B2Bucket implements Reader, Writer, Lister and Deleter for a Backblaze B2
+// bucket.
 type B2Bucket struct {
 	// Bucket is the underlying blazer bucket handle that reads and writes go
 	// through.
@@ -84,6 +87,54 @@ func (b *B2Bucket) NewWriter(ctx context.Context, path string) (io.WriteCloser, 
 	}
 	w := b.Bucket.Object(dst).NewWriter(writeCtx, b2.WithCancelOnError(cancelCtx, release))
 	return &cancelWriter{WriteCloser: w, cancel: cancel}, nil
+}
+
+// Delete removes every version of the object at path, hide markers included.
+// A leading slash is stripped (see NewReader), and a name with no versions is
+// not an error.
+//
+// Deleting only the newest version, as blazer's Object.Delete does, would make
+// the previous upload of the same name current again, so a rebuilt object
+// would come back instead of going away. Versions are deleted oldest first, so
+// a Delete that fails partway leaves the newest version readable and a retry
+// finishes the job. An unfinished large file of the same name is left alone:
+// it may be an upload still in progress.
+func (b *B2Bucket) Delete(ctx context.Context, path string) error {
+	name := strings.TrimLeft(path, "/")
+
+	// b2_list_file_versions sorts by name, then newest first, and name sorts
+	// before every longer name it is a prefix of, so its versions come first.
+	var versions []*b2.Object
+	it := b.Bucket.List(ctx, b2.ListPrefix(name), b2.ListHidden())
+	for it.Next() {
+		obj := it.Object()
+		if obj.Name() != name {
+			break
+		}
+		// Attrs is free here, as in List: the listing populated it.
+		attrs, err := obj.Attrs(ctx)
+		if err != nil {
+			return err
+		}
+		if attrs.Status == b2.Uploaded || attrs.Status == b2.Hider {
+			versions = append(versions, obj)
+		}
+	}
+	if err := it.Err(); err != nil {
+		return err
+	}
+
+	for _, obj := range slices.Backward(versions) {
+		err := obj.Delete(ctx)
+		// Another Delete of the same name may have got to this version first.
+		if _, code, _ := base.MsgCode(err); code == "file_not_present" {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // List iterates over objects in the bucket whose key begins with prefix. The

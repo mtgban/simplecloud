@@ -13,10 +13,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 )
 
-// S3Bucket implements Reader and Writer for an Amazon S3 bucket (or any
-// S3-compatible object store).
+// S3Bucket implements Reader, Writer, Lister and Deleter for an Amazon S3
+// bucket (or any S3-compatible object store).
 type S3Bucket struct {
 	client *s3.Client
 	//lint:ignore SA1019 feature/s3/transfermanager supersedes manager.Uploader,
@@ -83,6 +84,23 @@ func (s *S3Bucket) NewReader(ctx context.Context, path string) (io.ReadCloser, e
 	}
 
 	return resp.Body, nil
+}
+
+// Delete removes the object at path. A leading slash is stripped (see
+// NewWriter). S3 itself answers a delete of a missing key with success; some
+// S3-compatible stores answer NoSuchKey instead, which is treated the same.
+// On a versioned bucket S3 adds a delete marker rather than removing data.
+func (s *S3Bucket) Delete(ctx context.Context, path string) error {
+	key := strings.TrimLeft(path, "/")
+	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: &s.Bucket,
+		Key:    &key,
+	})
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchKey" {
+		return nil
+	}
+	return err
 }
 
 // List iterates over objects in the bucket whose key begins with prefix. The

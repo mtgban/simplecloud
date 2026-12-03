@@ -220,7 +220,6 @@ r, err := simplecloud.Open(ctx, "gs://my-bucket/data/report.json.gz",
 
 This is a lightweight helper, and some operations are not covered:
 
-- No `Delete` API
 - No retry logic or exponential backoff
 - No ACL or permission management
 - No multipart upload configuration
@@ -262,6 +261,25 @@ that directory and slash-separated, exactly as a bucket's are. Without one,
 `NewReader` takes them, not bucket-relative keys, so a leading slash is
 significant rather than stripped. See
 [SPECIFICATIONS.md §10.4](SPECIFICATIONS.md).
+
+## Deleting
+
+The same four backends implement the optional `Deleter` interface; `HTTPBucket`
+does not. Deleting an object that does not exist succeeds, and the path is
+taken exactly as `NewWriter` takes it, so a path that was written deletes what
+it wrote:
+
+```go
+if d, ok := bucket.(simplecloud.Deleter); ok {
+    if err := d.Delete(ctx, "magic/old.json.xz"); err != nil {
+        log.Fatal(err)
+    }
+}
+```
+
+On B2, `Delete` removes every version of the name rather than only the newest,
+which would bring back the previous upload. On a versioned S3 or GCS bucket the
+older versions stay. See [SPECIFICATIONS.md §11](SPECIFICATIONS.md).
 
 ## Further documentation
 

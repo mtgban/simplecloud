@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -443,13 +444,24 @@ func TestHTTPBucket_NilClient(t *testing.T) {
 
 // ---- B2Bucket ---------------------------------------------------------------
 
+// b2Calls records what reached a refusingB2 fake.
+type b2Calls struct {
+	// uploads counts the requests that reached /upload.
+	uploads atomic.Int32
+
+	mu sync.Mutex
+	// deleted is the fileId of every b2_delete_file_version, in order.
+	deleted []string
+}
+
 // refusingB2 fakes just enough of the B2 HTTP API for blazer to open a bucket
-// and start an upload, small or large, then refuses the upload itself. It also
-// returns a count of the requests that reach /upload, and answers listings
-// through serveB2List. opts go to blazer's client.
-func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *atomic.Int32) {
+// and start an upload, small or large, then refuses the upload itself. It
+// answers listings through serveB2List and serveB2Versions, and deletes
+// through serveB2Delete, and records what reached it. opts go to blazer's
+// client.
+func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *b2Calls) {
 	t.Helper()
-	uploads := new(atomic.Int32)
+	calls := new(b2Calls)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		self := "http://" + r.Host
 		switch r.URL.Path {
@@ -460,13 +472,17 @@ func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *
 		case "/b2api/v4/b2_get_upload_url":
 			io.WriteString(w, `{"uploadUrl": "`+self+`/upload", "authorizationToken": "token"}`)
 		case "/upload":
-			uploads.Add(1)
+			calls.uploads.Add(1)
 			fallthrough
 		case "/b2api/v4/b2_start_large_file":
 			w.WriteHeader(http.StatusBadRequest)
 			io.WriteString(w, `{"status": 400, "code": "bad_request", "message": "refused"}`)
 		case "/b2api/v4/b2_list_file_names":
 			serveB2List(w, r)
+		case "/b2api/v4/b2_list_file_versions":
+			serveB2Versions(w, r)
+		case "/b2api/v4/b2_delete_file_version":
+			serveB2Delete(w, r, calls)
 		default:
 			http.NotFound(w, r)
 		}
@@ -482,7 +498,7 @@ func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &simplecloud.B2Bucket{Bucket: bucket}, uploads
+	return &simplecloud.B2Bucket{Bucket: bucket}, calls
 }
 
 // tinyChunks lowers blazer's large-file threshold to 8 bytes, so that a short
@@ -533,7 +549,7 @@ func TestB2Bucket_FailedUploadReturnsError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			bucket, uploads := refusingB2(t, tt.opts...)
+			bucket, calls := refusingB2(t, tt.opts...)
 			var err error
 			r := panicValue(func() {
 				_, err = simplecloud.Copy(ctx, tt.src, bucket, "src.txt", "dst.txt")
@@ -544,8 +560,8 @@ func TestB2Bucket_FailedUploadReturnsError(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Copy error = %v, want one containing %q", err, tt.want)
 			}
-			if uploads.Load() != tt.uploads {
-				t.Errorf("uploads reaching B2: %d, want %d", uploads.Load(), tt.uploads)
+			if calls.uploads.Load() != tt.uploads {
+				t.Errorf("uploads reaching B2: %d, want %d", calls.uploads.Load(), tt.uploads)
 			}
 		})
 	}
@@ -586,12 +602,12 @@ func (l *largeFileTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 // for that request, so without one a B2 that never answers hangs Close.
 func TestB2Bucket_CancelLargeFileHasDeadline(t *testing.T) {
 	transport := &largeFileTransport{}
-	bucket, uploads := refusingB2(t, b2.Transport(transport), tinyChunks)
+	bucket, calls := refusingB2(t, b2.Transport(transport), tinyChunks)
 	_, err := simplecloud.Copy(ctx, &stringBucket{content: "large payload"}, bucket, "src.txt", "dst.txt")
 	if err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("Copy error = %v, want one containing %q", err, "refused")
 	}
-	if uploads.Load() == 0 {
+	if calls.uploads.Load() == 0 {
 		t.Fatal("no part reached B2; the large file never started")
 	}
 	if !transport.cancelled.Load() {

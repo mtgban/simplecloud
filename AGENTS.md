@@ -160,6 +160,14 @@ rather than assuming either half still holds.
 The read bug that originally forced this split was fixed in v0.5.17; see
 `todo/004-consolidate-xz-libraries.md` before touching any of it.
 
+### 8. B2 `Delete` removes every version, oldest first.
+
+Do not "simplify" it to blazer's `Object.Delete`. That deletes only the
+newest version, and B2 then makes the previous upload of the name current
+again, so a deleted object comes back as its last build. Deleting oldest
+first means a partial failure leaves the newest version readable, never an
+older one. `TestB2Bucket_DeleteRemovesEveryVersion` guards both.
+
 ## House style
 
 - **No wrapper function whose body is a single stdlib call.** Inline it and

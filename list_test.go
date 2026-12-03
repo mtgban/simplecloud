@@ -770,13 +770,16 @@ const (
 
 var listedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// listingS3 fakes S3's ListObjectsV2 for one bucket.
+// listingS3 fakes S3's ListObjectsV2 for one bucket, and its DeleteObject
+// through serveS3Delete.
 func listingS3(t *testing.T) *simplecloud.S3Bucket {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prefix := r.URL.Query().Get("prefix")
 		w.Header().Set("Content-Type", "application/xml")
 		switch {
+		case r.Method == http.MethodDelete:
+			serveS3Delete(w, r)
 		case prefix == refusedPrefix:
 			w.WriteHeader(http.StatusForbidden)
 			io.WriteString(w, `<Error><Code>AccessDenied</Code><Message>refused</Message></Error>`)
@@ -798,14 +801,17 @@ func listingS3(t *testing.T) *simplecloud.S3Bucket {
 	return bucket
 }
 
-// listingGCS fakes GCS's objects.list, reached through STORAGE_EMULATOR_HOST
-// so no credentials are needed.
+// listingGCS fakes GCS's objects.list, and objects.delete through
+// serveGCSDelete, reached through STORAGE_EMULATOR_HOST so no credentials are
+// needed.
 func listingGCS(t *testing.T) *simplecloud.GCSBucket {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prefix := r.URL.Query().Get("prefix")
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodDelete:
+			serveGCSDelete(w, r)
 		case prefix == refusedPrefix:
 			w.WriteHeader(http.StatusForbidden)
 			io.WriteString(w, `{"error": {"code": 403, "message": "refused"}}`)
