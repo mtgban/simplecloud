@@ -24,12 +24,12 @@ AGENTS.md §6.
    one with no API-stability guarantee is a real cost for consumers.
 2. **Its abort must be re-verified.** `Abort` currently depends on
    `manager.Uploader` calling `AbortMultipartUpload` with
-   `LeavePartsOnError` defaulting false. The offline route in 008 can now
-   check that without credentials; a live bucket is still the stronger
-   check, since B2 is precisely where reading the source alone gave the
-   wrong answer.
+   `LeavePartsOnError` defaulting false.
+   `TestCloudWrite_FailedCopyCommitsNothing` checks that offline; a live
+   bucket is still the stronger check (008), since B2 is precisely where
+   reading the source alone gave the wrong answer.
 
 ## Recommendation
 
-Revisit when `transfermanager` reaches v1. Land 008's offline abort test
-first, so the migration has something to fail against.
+Revisit when `transfermanager` reaches v1. The offline abort test is what
+the migration has to pass first.

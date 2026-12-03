@@ -238,8 +238,14 @@ offline tests. The B2 path is verified against a live bucket, including a
 Offline, `TestB2Bucket_FailedUploadReturnsError` runs blazer's writer
 against a fake of the B2 HTTP API and pins that a refused or aborted upload
 returns its error rather than panicking, and that an aborted small upload
-sends nothing. The S3 and GCS paths are verified by source reading only;
-`todo/008` describes an offline route that needs no credentials.
+sends nothing. The S3 and GCS paths are covered offline the same way, each
+client against a fake of its service's HTTP API
+(`TestCloudWrite_FailedCopyCommitsNothing`): a failed `Copy` sends no
+`PutObject` or `CompleteMultipartUpload` to S3 and no final chunk to GCS, on
+both sides of the size at which each client switches to a multi-request
+upload, and above S3's 5 MiB part size `AbortMultipartUpload` reaches the
+server. The fakes answer the way this package expects; what a live service
+does with those requests is still unverified (`todo/008`).
 
 **GCS residue:** incomplete resumable uploads never appear in the bucket and
 do not count toward storage; the session expires after one week. So an
@@ -415,7 +421,7 @@ B2_APPLICATION_KEY_ID_DATASTORE=... B2_APPLICATION_KEY_DATASTORE=... \
 credentials were available. Pagination is untested on both, live or
 offline. Their paginators are the standard ones (`ListObjectsV2Paginator`,
 `ObjectIterator`), but this package has been misled by source reading
-before — see `todo/008`.
+before; see `todo/008`.
 
 ### 10.4 Local filesystem
 

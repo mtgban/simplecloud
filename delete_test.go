@@ -133,8 +133,8 @@ func TestDelete_CloudBackends(t *testing.T) {
 		name string
 		new  func(t *testing.T) simplecloud.Deleter
 	}{
-		{"s3", func(t *testing.T) simplecloud.Deleter { return listingS3(t) }},
-		{"gcs", func(t *testing.T) simplecloud.Deleter { return listingGCS(t) }},
+		{"s3", func(t *testing.T) simplecloud.Deleter { b, _ := listingS3(t); return b }},
+		{"gcs", func(t *testing.T) simplecloud.Deleter { b, _ := listingGCS(t); return b }},
 		{"b2", func(t *testing.T) simplecloud.Deleter { b, _ := refusingB2(t); return b }},
 	}
 	cases := []struct {

@@ -770,14 +770,17 @@ const (
 
 var listedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// listingS3 fakes S3's ListObjectsV2 for one bucket, and its DeleteObject
-// through serveS3Delete.
-func listingS3(t *testing.T) *simplecloud.S3Bucket {
+// listingS3 fakes S3's ListObjectsV2 for one bucket, its DeleteObject
+// through serveS3Delete, and its writes and reads through the returned
+// fakeStore.
+func listingS3(t *testing.T) (*simplecloud.S3Bucket, *fakeStore) {
 	t.Helper()
+	store := newFakeStore()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prefix := r.URL.Query().Get("prefix")
 		w.Header().Set("Content-Type", "application/xml")
 		switch {
+		case store.serveS3Write(w, r):
 		case r.Method == http.MethodDelete:
 			serveS3Delete(w, r)
 		case prefix == refusedPrefix:
@@ -798,18 +801,20 @@ func listingS3(t *testing.T) *simplecloud.S3Bucket {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return bucket
+	return bucket, store
 }
 
-// listingGCS fakes GCS's objects.list, and objects.delete through
-// serveGCSDelete, reached through STORAGE_EMULATOR_HOST so no credentials are
-// needed.
-func listingGCS(t *testing.T) *simplecloud.GCSBucket {
+// listingGCS fakes GCS's objects.list, objects.delete through
+// serveGCSDelete, and writes and reads through the returned fakeStore. It is
+// reached through STORAGE_EMULATOR_HOST, so no credentials are needed.
+func listingGCS(t *testing.T) (*simplecloud.GCSBucket, *fakeStore) {
 	t.Helper()
+	store := newFakeStore()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prefix := r.URL.Query().Get("prefix")
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case store.serveGCSWrite(w, r):
 		case r.Method == http.MethodDelete:
 			serveGCSDelete(w, r)
 		case prefix == refusedPrefix:
@@ -828,7 +833,7 @@ func listingGCS(t *testing.T) *simplecloud.GCSBucket {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return bucket
+	return bucket, store
 }
 
 // serveB2List answers b2_list_file_names for refusingB2. It omits
@@ -875,12 +880,14 @@ func drain(t *testing.T, l simplecloud.Lister, prefix string) ([]simplecloud.Obj
 // API: a match, an empty listing, and a refusal.
 func TestList_CloudBackends(t *testing.T) {
 	b2Bucket, _ := refusingB2(t)
+	s3Bucket, _ := listingS3(t)
+	gcsBucket, _ := listingGCS(t)
 	backends := []struct {
 		name   string
 		lister simplecloud.Lister
 	}{
-		{"s3", listingS3(t)},
-		{"gcs", listingGCS(t)},
+		{"s3", s3Bucket},
+		{"gcs", gcsBucket},
 		{"b2", b2Bucket},
 	}
 	for _, b := range backends {
@@ -907,7 +914,8 @@ func TestList_CloudBackends(t *testing.T) {
 // TestList_S3KeylessEntryIsAnError pins that an entry S3 returns without a key
 // is reported rather than skipped, which would shorten the listing silently.
 func TestList_S3KeylessEntryIsAnError(t *testing.T) {
-	if got, err := drain(t, listingS3(t), keylessPrefix); err == nil || len(got) != 0 {
+	bucket, _ := listingS3(t)
+	if got, err := drain(t, bucket, keylessPrefix); err == nil || len(got) != 0 {
 		t.Errorf("got %+v, %v; want only an error", got, err)
 	}
 }
