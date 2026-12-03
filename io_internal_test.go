@@ -30,3 +30,24 @@ func TestCleanPath(t *testing.T) {
 		})
 	}
 }
+
+func TestCompressionFor(t *testing.T) {
+	tests := []struct {
+		key  string
+		want compression
+	}{
+		{"magic/x.json.xz", compressXZ},
+		{"magic/x.json.bz2", compressBzip2},
+		{"magic/x.json.gz", compressGzip},
+		{"magic/x.tar.gz", compressGzip},
+		{"magic/x.json", compressNone},
+		{"magic/x.gz.json", compressNone},
+		{"magic/xz", compressNone},
+		{"", compressNone},
+	}
+	for _, tt := range tests {
+		if got := compressionFor(tt.key); got != tt.want {
+			t.Errorf("compressionFor(%q) = %d, want %d", tt.key, got, tt.want)
+		}
+	}
+}
