@@ -9,10 +9,11 @@ documentation, it says so.
 One interface over five storage backends for whole-object reads and writes,
 with transparent compression driven by the path extension.
 
-Listing is available on the three cloud backends and the local filesystem
-backend via the optional `Lister` interface (§10).
+Listing and deleting are available on the three cloud backends and the
+local filesystem backend via the optional `Lister` (§10) and `Deleter` (§11)
+interfaces.
 
-Deliberately **not** provided: deleting, copying server-side, ACL or
+Deliberately **not** provided: copying server-side, ACL or
 permission management, metadata or content-type control, multipart tuning,
 retries or backoff, and resumable transfers. Callers needing those use the
 underlying SDKs directly.
@@ -35,11 +36,15 @@ type Aborter interface { Abort() error }
 type Lister interface {
     List(ctx context.Context, prefix string) iter.Seq2[ObjectInfo, error]
 }
+
+type Deleter interface {
+    Delete(ctx context.Context, path string) error
+}
 ```
 
-A backend implements `Reader`, `Writer`, or both. `Aborter` and `Lister` are
-optional capability interfaces, reached by type assertion; they are described
-in §6 and §10.
+A backend implements `Reader`, `Writer`, or both. `Aborter`, `Lister` and
+`Deleter` are optional capability interfaces, reached by type assertion; they
+are described in §6, §10 and §11.
 
 ### 2.1 Lifecycle
 
@@ -295,6 +300,7 @@ the corresponding option is left empty.
 - Compression round-trips for all three codecs.
 - `errors.Is`/`As` see through the wrapping.
 - `%` and `#` survive in keys (`#` through `Open` too).
+- `Delete` of an object that does not exist succeeds, on every backend.
 
 **Not guaranteed**
 
@@ -454,7 +460,68 @@ not, with paths read relative to `Root` when there is one:
   (`ModTime`), so they mean exactly what they do for any local file, unlike
   the per-backend caveats in §10.2.
 
-## 11. Versioning
+## 11. Deleting
+
+`Deleter` is optional and implemented by `S3Bucket`, `GCSBucket`, `B2Bucket`
+and `FileBucket`. `HTTPBucket` does **not** implement it. Compile-time
+assertions in `cloud.go` keep the four conforming.
+
+```go
+if d, ok := bucket.(simplecloud.Deleter); ok {
+    err := d.Delete(ctx, "magic/old.json.xz")
+}
+```
+
+### 11.1 Semantics
+
+- **The path is taken as `NewWriter` takes it** on the same backend, so a
+  path that was written deletes the object that write created: the cloud
+  backends and a `FileBucket` with a `Root` strip a leading slash, and a
+  `FileBucket` without one uses the path as given. `Delete` is a backend
+  method, like `NewWriter`, so it does not run `cleanPath`: a full URL is
+  not reduced to its key.
+- **Missing is success.** Deleting an object that does not exist returns
+  nil on every backend, so a retried `Delete` after a partial failure is
+  idempotent.
+- **No compression handling.** `Delete` removes the stored object under the
+  exact key given; there is no extension logic.
+
+### 11.2 Per backend
+
+| Backend | What `Delete` does |
+|---|---|
+| S3 | `DeleteObject`. S3 answers a missing key with success; an S3-compatible store that answers `NoSuchKey` is treated the same. On a versioned bucket S3 adds a delete marker and keeps the older versions. |
+| GCS | `objects.delete`; `storage.ErrObjectNotExist` is success. With Object Versioning the live version becomes noncurrent and is kept. |
+| B2 | Deletes **every version** of the name, hide markers included, oldest first. See below. |
+| Local | Removes the file, or a symbolic link itself rather than its target. A directory is refused with `EISDIR`; a missing file or missing `Root` is success; a path that would leave `Root` is refused, as in §3.1. Parent directories are left in place. |
+
+**B2 deletes versions; it does not hide.** B2 keeps every upload of a name
+as a version. `b2_delete_file_version` removes one, and when that is the
+newest, the version before it becomes current again; blazer's
+`Object.Delete` does exactly that. A rebuilt object deleted that way would
+come back as its previous build. Hiding (`b2_hide_file`) would make the name
+unreadable, but keeps every version billable. So `Delete` lists the name's
+versions with `b2_list_file_versions` and deletes each one, which is what
+"delete" means on the other backends.
+
+- Versions are deleted **oldest first**. A `Delete` that fails partway
+  leaves the newest version current, so readers still see the latest
+  object, never an older one, and a retry finishes the job.
+- A version that is already gone (`400 file_not_present`, as when two
+  deletes of one name race) is skipped.
+- An unfinished large file of the same name is left alone: it may be an
+  upload still in progress.
+- A file under Object Lock retention is refused by B2, and the error is
+  returned; `Delete` does not bypass governance mode.
+
+### 11.3 Verification status
+
+All four backends are covered by offline tests against fakes of their APIs
+(`TestDelete_CloudBackends`, `TestB2Bucket_DeleteRemovesEveryVersion`,
+`TestFileBucket_Delete`). B2's `file_not_present` answer is taken from
+Backblaze's API documentation, not observed against a live bucket.
+
+## 12. Versioning
 
 Tags are `v0.0.N`; the API is pre-1.0 and has taken breaking changes
 (`MultiCloser` was unexported in v0.0.13). The Go module proxy is immutable,

@@ -96,6 +96,30 @@ var (
 	_ Lister = (*FileBucket)(nil)
 )
 
+// Deleter is implemented by backends that can remove objects.
+//
+// It is optional, like Aborter and Lister: the HTTP backend does not
+// implement it. Type-assert to reach it.
+type Deleter interface {
+	// Delete removes the object at path. The path is taken as NewWriter takes
+	// it on the same backend, so a path that was written deletes the object
+	// that write created.
+	//
+	// An object that does not exist is not an error, so a retried Delete
+	// succeeds. On a bucket that keeps versions the backends differ: B2
+	// deletes every version of the name, while S3 and GCS do what their own
+	// delete does, which leaves the earlier versions behind.
+	Delete(ctx context.Context, path string) error
+}
+
+// The cloud backends and FileBucket implement Deleter; HTTPBucket does not.
+var (
+	_ Deleter = (*S3Bucket)(nil)
+	_ Deleter = (*GCSBucket)(nil)
+	_ Deleter = (*B2Bucket)(nil)
+	_ Deleter = (*FileBucket)(nil)
+)
+
 // Aborter is implemented by writers that can discard an in-progress write
 // instead of committing it.
 //

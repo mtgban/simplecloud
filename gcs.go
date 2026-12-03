@@ -13,7 +13,8 @@ import (
 	"google.golang.org/api/option"
 )
 
-// GCSBucket implements Reader and Writer for a Google Cloud Storage bucket.
+// GCSBucket implements Reader, Writer, Lister and Deleter for a Google Cloud
+// Storage bucket.
 type GCSBucket struct {
 	// Bucket is the underlying GCS bucket handle that reads and writes go
 	// through.
@@ -73,6 +74,19 @@ func (g *GCSBucket) NewWriter(ctx context.Context, path string) (io.WriteCloser,
 	ctx, cancel := context.WithCancel(ctx)
 	obj := g.Bucket.Object(key).NewWriter(ctx)
 	return &cancelWriter{WriteCloser: obj, cancel: cancel}, nil
+}
+
+// Delete removes the object at path. A leading slash is stripped (see
+// NewReader), and an object that does not exist is not an error. On a bucket
+// with Object Versioning the live version becomes noncurrent, as with any GCS
+// delete.
+func (g *GCSBucket) Delete(ctx context.Context, path string) error {
+	key := strings.TrimLeft(path, "/")
+	err := g.Bucket.Object(key).Delete(ctx)
+	if errors.Is(err, storage.ErrObjectNotExist) {
+		return nil
+	}
+	return err
 }
 
 // List iterates over objects in the bucket whose key begins with prefix. The

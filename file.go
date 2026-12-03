@@ -10,9 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
-// FileBucket implements Reader, Writer and Lister against the local
+// FileBucket implements Reader, Writer, Lister and Deleter against the local
 // filesystem.
 //
 // The zero value takes every path exactly as given, relative to the working
@@ -72,6 +73,44 @@ func (f *FileBucket) NewWriter(ctx context.Context, path string) (io.WriteCloser
 		return nil, err
 	}
 	return &fileWriter{File: file}, nil
+}
+
+// Delete removes the file at path: the path as given, or inside Root when one
+// is set, with a leading slash ignored as NewWriter ignores it. A file or Root
+// that does not exist is not an error. A directory is refused, since it is not
+// an object, and a symbolic link is removed rather than its target. The parent
+// directories NewWriter created are left in place. The context is unused, as
+// in NewReader.
+func (f *FileBucket) Delete(ctx context.Context, path string) error {
+	lstat, remove := os.Lstat, os.Remove
+	if f.Root != "" {
+		root, err := os.OpenRoot(f.Root)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		lstat, remove = root.Lstat, root.Remove
+		path = strings.TrimLeft(path, "/")
+	}
+
+	info, err := lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return &fs.PathError{Op: "delete", Path: path, Err: syscall.EISDIR}
+	}
+	err = remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // cleanListPrefix resolves prefix to the directory List's walk should start
