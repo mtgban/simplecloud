@@ -22,10 +22,16 @@ import (
 // operation that reached the fake, in order, the objects its uploads
 // committed, and the parts of uploads still in progress.
 type fakeStore struct {
+	// url is the fake server's base URL. Only listingS3 sets it: the GCS
+	// client finds its fake through STORAGE_EMULATOR_HOST.
+	url string
+
 	mu      sync.Mutex
 	ops     []string
 	objects map[string][]byte
 	pending map[string]*pendingUpload // by upload or session id
+	// authorization is the Authorization header of the last request.
+	authorization string
 }
 
 type pendingUpload struct {
@@ -102,6 +108,9 @@ func (f *fakeStore) object(key string) ([]byte, bool) {
 func (f *fakeStore) serveS3Write(w http.ResponseWriter, r *http.Request) bool {
 	q := r.URL.Query()
 	key := strings.TrimPrefix(r.URL.Path, "/bucket/")
+	f.mu.Lock()
+	f.authorization = r.Header.Get("Authorization")
+	f.mu.Unlock()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

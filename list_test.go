@@ -797,6 +797,7 @@ func listingS3(t *testing.T) (*simplecloud.S3Bucket, *fakeStore) {
 		}
 	}))
 	t.Cleanup(srv.Close)
+	store.url = srv.URL
 	bucket, err := simplecloud.NewS3Client(ctx, "id", "key", "bucket", srv.URL, "us-east-1")
 	if err != nil {
 		t.Fatal(err)
