@@ -1,6 +1,7 @@
 # 009 — `revive ./...` applies type-checked rules nondeterministically
 
-**Status:** cause found; upstream bug, not yet reported. Worked around.
+**Status:** cause found; upstream bug, not yet reported. Worked around here
+with a stable two-pass form; CI still runs the unstable one.
 
 ## Symptom
 
@@ -53,8 +54,20 @@ so it reports `should have a package comment` on every file.
 
 ## Current workaround
 
-AGENTS.md says to run the explicit-file form before pushing. `.revive.toml`
-exempts `io.WriteString`, which is what surfaced the first time.
+Run revive twice, so that each pass sees only one package clause: first
+`./...` with every external test file passed to `-exclude`, then those files
+on their own. AGENTS.md gives the commands. Measured as above, with one
+unchecked `Encode` in each package, twenty runs:
+
+| Finding in | `./...` reports it | two passes report it |
+|---|---|---|
+| `package simplecloud` | 15 of 20 | 20 of 20 |
+| `package simplecloud_test` | 5 of 20 | 20 of 20 |
+
+The second pass gets the package comment check right too: external test
+files are exempt from it, so neither pass prints the noise `*.go` does.
+`.revive.toml` also exempts `io.WriteString`, which is what surfaced the
+first time.
 
 ## What would fix it
 
@@ -62,5 +75,6 @@ exempts `io.WriteString`, which is what surfaced the first time.
   reporting to mgechev/revive with the reproduction above.
 - **Here and across the org:** the lint step uses the same `./...` form in
   every mtgban repository from `go-repository-template`, so a CI change
-  belongs there. A form that is stable and does not need the package-comment
-  noise filtered out is not settled yet.
+  belongs there: replace it with the two passes above, finding the external
+  test files with a recursive `grep` in repositories with more than one
+  directory. `-exclude` matches paths without a leading `./`.

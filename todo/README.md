@@ -16,5 +16,5 @@ Ordered roughly by value, not by number.
 | [003](003-s3-transfermanager.md) | Migrate off deprecated `manager.Uploader` | Blocked: replacement is pre-1.0 |
 | [004](004-consolidate-xz-libraries.md) | Drop one of the two xz libraries | Unblocked; trade-off says no |
 | [007](007-s3-config-struct.md) | Replace `NewS3Client`'s six string params | Breaking; needs a decision |
-| [009](009-revive-test-file-gap.md) | `revive ./...` applies typed rules at random | Cause found; upstream bug |
+| [009](009-revive-test-file-gap.md) | `revive ./...` applies typed rules at random | Two-pass workaround; upstream bug |
 | [010](010-open-client-lifecycle.md) | `Open` never closes S3/GCS clients | Documented; needs a real fix |
