@@ -22,7 +22,7 @@ Every change must pass all of these, and CI enforces them:
 ```sh
 gofmt -s -l .                 # must print nothing
 go vet ./...
-go run github.com/mgechev/revive@v1.17.1 -set_exit_status -config .revive.toml ./...
+scripts/lint.sh github.com/mgechev/revive@v1.17.1
 go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 go build ./...
@@ -55,22 +55,11 @@ staticcheck (v0.4.6) panics outright on a Go it does not know, so the
 symptom varies with the pair. When bumping the pin, bump it to a release
 built against a Go at least as new as `go.mod`'s.
 
-**A `revive ./...` pass is not sufficient, locally or on CI.** It applies
-rules that need type information, such as `unhandled-error`, to only one of
-the two packages in this directory (`simplecloud` and its external test
-package `simplecloud_test`), chosen at random on each run, so a finding can
-pass one run and fail the next (`todo/009`). Syntactic rules (`var-naming`)
-always fire, which makes the gap easy to miss. Before pushing, also run
-revive in two passes, each seeing one package, which is stable:
-
-```sh
-go run github.com/mgechev/revive@v1.17.1 -set_exit_status -config .revive.toml \
-  $(grep -l '^package simplecloud_test$' *_test.go | sed 's/^/-exclude /') ./...
-go run github.com/mgechev/revive@v1.17.1 -set_exit_status -config .revive.toml \
-  $(grep -l '^package simplecloud_test$' *_test.go)
-```
-
-The first pass skips the external test files, the second lints only them.
+**Lint with `scripts/lint.sh`, not `revive ./...`.** A single `./...` pass
+applies rules that need type information, such as `unhandled-error`, to only
+one of the two packages in this directory (`simplecloud` and its external
+test package `simplecloud_test`), chosen at random on each run (`todo/009`).
+The script lints the external test files in a second pass, as CI does.
 
 ## Invariants that must not be broken
 
