@@ -1,19 +1,40 @@
+# Weekly version updates, one pull request per group. Security updates open
+# as soon as an advisory lands, grouped the same way and without the cooldown.
 version: 2
-
 updates:
-  # The eight aws-sdk-go-v2 modules are released together and their versions
-  # are expected to move together, so they are grouped into one pull request
-  # rather than eight.
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
+    # A release has a week to be yanked before it is proposed; our own
+    # libraries are tagged when we need them.
+    cooldown:
+      default-days: 7
+      exclude:
+        - github.com/mtgban/*
+    commit-message:
+      prefix: go.mod
     groups:
-      aws-sdk-go-v2:
+      mtgban:
         patterns:
-          - github.com/aws/aws-sdk-go-v2*
+          - github.com/mtgban/*
+      modules:
+        patterns:
+          - "*"
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns:
+          - "*"
