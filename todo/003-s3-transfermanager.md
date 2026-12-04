@@ -19,9 +19,9 @@ AGENTS.md §6.
 
 ## Why it is blocked
 
-1. **The replacement is pre-1.0** — still `v0.4.12` as of 2026-10-01. Pointing a
-   published library's dependency from a stable `v1.22.x` module at a `v0.x`
-   one with no API-stability guarantee is a real cost for consumers.
+1. **The replacement is pre-1.0** — still `v0.6.2` as of 2026-12-03. Pointing a
+   published library's dependency from the stable `v1` `manager` module at a
+   `v0.x` one with no API-stability guarantee is a real cost for consumers.
 2. **Its abort must be re-verified.** `Abort` currently depends on
    `manager.Uploader` calling `AbortMultipartUpload` with
    `LeavePartsOnError` defaulting false.

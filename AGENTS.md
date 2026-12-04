@@ -55,12 +55,13 @@ staticcheck (v0.4.6) panics outright on a Go it does not know, so the
 symptom varies with the pair. When bumping the pin, bump it to a release
 built against a Go at least as new as `go.mod`'s.
 
-**A local `revive ./...` pass is not sufficient.** It does not report
-`unhandled-error` findings in the external test package (`package
-simplecloud_test`) locally, though it does on CI — the rule needs type
-information, and the test package does not always get it. Syntactic rules
-(`var-naming`) do fire locally, which makes the gap easy to miss. Before
-pushing, also run revive with an explicit file list:
+**A `revive ./...` pass is not sufficient, locally or on CI.** It applies
+rules that need type information, such as `unhandled-error`, to only one of
+the two packages in this directory (`simplecloud` and its external test
+package `simplecloud_test`), chosen at random on each run, so a finding can
+pass one run and fail the next (`todo/009`). Syntactic rules (`var-naming`)
+always fire, which makes the gap easy to miss. Before pushing, also run
+revive with an explicit file list, which is stable:
 
 ```sh
 go run github.com/mgechev/revive@v1.17.1 -config .revive.toml *.go

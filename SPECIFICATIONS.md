@@ -542,8 +542,8 @@ Backblaze's API documentation, not observed against a live bucket.
 
 ## 12. Versioning
 
-Tags are `v0.0.N`; the API is pre-1.0 and has taken breaking changes
-(`MultiCloser` was unexported in v0.0.13). The Go module proxy is immutable,
+The API is pre-1.0 and has taken breaking changes (`MultiCloser` was
+unexported in v0.0.13). The Go module proxy is immutable,
 so a defective release can only be retracted, and the `retract` directive
 must ship in a *later* version's `go.mod` — otherwise consumers resolve
 backwards. `v0.0.10` and `v0.0.12` are retracted; both entries in `go.mod`
