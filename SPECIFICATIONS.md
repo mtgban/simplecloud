@@ -94,7 +94,9 @@ Read-only. The per-call path is **joined onto** the base URL, so a base of
 `https://host/v1` reading `/obj.gz` requests `https://host/v1/obj.gz`.
 Scheme, host and any userinfo credentials are reused for every request; the
 bucket's base URL is never mutated. Non-2xx responses become an error with
-the URL redacted, after the body is drained so the connection can be reused.
+the URL redacted. Up to 64 KiB of the body is drained first so the
+connection can be reused; a longer body closes the connection instead, since
+the server, not this package, decides how long an error body is.
 A nil client at construction becomes `http.DefaultClient`.
 
 ### 3.3 Backblaze B2
