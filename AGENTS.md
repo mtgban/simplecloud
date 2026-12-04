@@ -61,14 +61,16 @@ the two packages in this directory (`simplecloud` and its external test
 package `simplecloud_test`), chosen at random on each run, so a finding can
 pass one run and fail the next (`todo/009`). Syntactic rules (`var-naming`)
 always fire, which makes the gap easy to miss. Before pushing, also run
-revive with an explicit file list, which is stable:
+revive in two passes, each seeing one package, which is stable:
 
 ```sh
-go run github.com/mgechev/revive@v1.17.1 -config .revive.toml *.go
+go run github.com/mgechev/revive@v1.17.1 -set_exit_status -config .revive.toml \
+  $(grep -l '^package simplecloud_test$' *_test.go | sed 's/^/-exclude /') ./...
+go run github.com/mgechev/revive@v1.17.1 -set_exit_status -config .revive.toml \
+  $(grep -l '^package simplecloud_test$' *_test.go)
 ```
 
-and ignore the `should have a package comment` lines that mode produces —
-revive cannot see the package doc comment when handed loose files.
+The first pass skips the external test files, the second lints only them.
 
 ## Invariants that must not be broken
 
