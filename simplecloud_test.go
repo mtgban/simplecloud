@@ -480,12 +480,17 @@ func TestHTTPBucket_NilClient(t *testing.T) {
 
 // b2Calls records what reached a refusingB2 fake.
 type b2Calls struct {
+	// url is the fake's API base.
+	url string
+
 	// uploads counts the requests that reached /upload.
 	uploads atomic.Int32
 
 	mu sync.Mutex
 	// deleted is the fileId of every b2_delete_file_version, in order.
 	deleted []string
+	// authorization is the Authorization header of b2_authorize_account.
+	authorization string
 }
 
 // refusingB2 fakes just enough of the B2 HTTP API for blazer to open a bucket
@@ -500,6 +505,9 @@ func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *
 		self := "http://" + r.Host
 		switch r.URL.Path {
 		case "/b2api/v4/b2_authorize_account":
+			calls.mu.Lock()
+			calls.authorization = r.Header.Get("Authorization")
+			calls.mu.Unlock()
 			io.WriteString(w, `{"accountId": "id", "authorizationToken": "token", "apiInfo": {"storageApi": {"apiUrl": "`+self+`", "downloadUrl": "`+self+`"}}}`)
 		case "/b2api/v4/b2_list_buckets":
 			io.WriteString(w, `{"buckets": [{"bucketId": "id", "bucketName": "bucket"}]}`)
@@ -522,6 +530,7 @@ func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *
 		}
 	}))
 	t.Cleanup(srv.Close)
+	calls.url = srv.URL
 
 	opts = append([]b2.ClientOption{b2.APIBase(srv.URL)}, opts...)
 	client, err := b2.NewClient(ctx, "id", "key", opts...)
