@@ -1,7 +1,8 @@
 # 009 — `revive ./...` applies type-checked rules nondeterministically
 
-**Status:** cause found; upstream bug, not yet reported. Worked around here
-with a stable two-pass form; CI still runs the unstable one.
+**Status:** cause found; upstream bug, not yet reported. Worked around in CI
+and locally by `scripts/lint.sh`, which runs the two passes, as every mtgban
+repository does.
 
 ## Symptom
 
@@ -73,8 +74,5 @@ first time.
 
 - **Upstream:** type-check a directory's files per package name. Worth
   reporting to mgechev/revive with the reproduction above.
-- **Here and across the org:** the lint step uses the same `./...` form in
-  every mtgban repository from `go-repository-template`, so a CI change
-  belongs there: replace it with the two passes above, finding the external
-  test files with a recursive `grep` in repositories with more than one
-  directory. `-exclude` matches paths without a leading `./`.
+- **Here and across the org:** done by `scripts/lint.sh`, copied from
+  `go-repository-template`.
