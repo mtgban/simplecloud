@@ -146,7 +146,6 @@ func (s *S3Bucket) List(ctx context.Context, prefix string) iter.Seq2[ObjectInfo
 type s3PipeWriter struct {
 	pw     *io.PipeWriter
 	done   chan error
-	ctx    context.Context
 	cancel context.CancelFunc
 }
 
@@ -215,7 +214,6 @@ func (s *S3Bucket) NewWriter(ctx context.Context, path string) (io.WriteCloser, 
 	return &s3PipeWriter{
 		pw:     pw,
 		done:   done,
-		ctx:    ctx,
 		cancel: cancel,
 	}, nil
 }

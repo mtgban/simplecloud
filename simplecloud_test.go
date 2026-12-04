@@ -724,6 +724,11 @@ func TestCompression_RoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// A compressing writer has no read side to offer; a Read on one
+			// would dereference a nil Reader.
+			if _, ok := w.(io.Reader); ok {
+				t.Error("InitWriter's result implements io.Reader")
+			}
 			if _, err := io.WriteString(w, want); err != nil {
 				t.Fatal(err)
 			}
@@ -734,6 +739,9 @@ func TestCompression_RoundTrip(t *testing.T) {
 			r, err := simplecloud.InitReader(ctx, bucket, path)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if _, ok := r.(io.Writer); ok {
+				t.Error("InitReader's result implements io.Writer")
 			}
 			if got := readAll(t, r); got != want {
 				t.Fatalf("got %q, want %q", got, want)

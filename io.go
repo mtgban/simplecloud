@@ -65,41 +65,45 @@ func compressionFor(key string) compression {
 	}
 }
 
-// multiCloser composes an io.Reader or io.Writer with multiple Closers that
-// must all be closed in order. It is used internally by InitReader and
-// InitWriter to close both the compression layer and the underlying storage
-// stream in the correct sequence.
-type multiCloser struct {
-	io.Reader
-	io.Writer
-	closers []io.Closer
+// multiReadCloser reads through a decompressor and closes it before the
+// storage stream it reads from.
+type multiReadCloser struct {
+	io.ReadCloser // the decompressor
+	stream        io.Closer
+}
+
+// Close closes the decompressor, then the storage stream, and returns the
+// first error.
+func (m *multiReadCloser) Close() error {
+	err := m.ReadCloser.Close()
+	if streamErr := m.stream.Close(); err == nil {
+		err = streamErr
+	}
+	return err
+}
+
+// multiWriteCloser writes through a compressor to a storage stream.
+type multiWriteCloser struct {
+	io.WriteCloser // the compressor
+	stream         io.WriteCloser
+}
+
+// Close closes the compressor, which flushes its framing into the stream, then
+// the stream, which commits the object on the cloud backends. It returns the
+// first error.
+func (m *multiWriteCloser) Close() error {
+	err := m.WriteCloser.Close()
+	if streamErr := m.stream.Close(); err == nil {
+		err = streamErr
+	}
+	return err
 }
 
 // Abort discards the in-progress write rather than committing it. The
-// compression layer is deliberately not closed — flushing it would only finish
-// framing a partial object — and the underlying storage stream, which is always
-// last, is aborted instead.
-func (m *multiCloser) Abort() error {
-	if len(m.closers) == 0 {
-		return nil
-	}
-	last := m.closers[len(m.closers)-1]
-	if w, ok := last.(io.WriteCloser); ok {
-		return abortWrite(w)
-	}
-	return last.Close()
-}
-
-// Close closes every wrapped Closer in order and returns the first error.
-func (m *multiCloser) Close() error {
-	var first error
-	for _, closer := range m.closers {
-		err := closer.Close()
-		if err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
+// compressor is deliberately not closed — flushing it would only finish framing
+// a partial object — and the storage stream is aborted instead.
+func (m *multiWriteCloser) Abort() error {
+	return abortWrite(m.stream)
 }
 
 // InitReader opens path from bucket for reading, wrapping the stream in a
@@ -141,10 +145,7 @@ func InitReader(ctx context.Context, bucket Reader, path string) (io.ReadCloser,
 		decoder = gzipReader
 	}
 
-	return &multiCloser{
-		Reader:  decoder,
-		closers: []io.Closer{decoder, reader},
-	}, nil
+	return &multiReadCloser{ReadCloser: decoder, stream: reader}, nil
 }
 
 // InitWriter opens path on bucket for writing, wrapping the stream in a
@@ -190,10 +191,7 @@ func InitWriter(ctx context.Context, bucket Writer, path string) (io.WriteCloser
 		encoder = gzip.NewWriter(writer)
 	}
 
-	return &multiCloser{
-		Writer:  encoder,
-		closers: []io.Closer{encoder, writer},
-	}, nil
+	return &multiWriteCloser{WriteCloser: encoder, stream: writer}, nil
 }
 
 // Copy reads from srcPath on src and writes to dstPath on dst, using

@@ -218,10 +218,9 @@ Which abort failures can be reported depends on what the client exposes:
   billable (below).
 - **Local** reports a failed `os.Remove`.
 
-For a compressed destination, `multiCloser.Abort` deliberately skips the
+For a compressed destination, `multiWriteCloser.Abort` deliberately skips the
 compression layer — flushing it would only finish framing a partial
-object — and aborts the underlying storage stream, which is always last in
-the closer list.
+object — and aborts the underlying storage stream instead.
 
 ### 6.3 Per-backend mechanism
 

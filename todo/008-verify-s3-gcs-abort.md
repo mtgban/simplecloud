@@ -9,7 +9,7 @@ The abort contract (SPECIFICATIONS §6) is verified unevenly:
 | Path | Verified how |
 |---|---|
 | Local filesystem | Offline test |
-| Compressed (`multiCloser`) | Offline test |
+| Compressed (`multiWriteCloser`) | Offline test |
 | B2 | **Live bucket**, including a 150 MiB transfer past the 100 MB threshold |
 | S3 | Offline test against a fake of the S3 API |
 | GCS | Offline test against a fake of the GCS API |
