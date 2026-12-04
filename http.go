@@ -8,6 +8,12 @@ import (
 	"net/url"
 )
 
+// httpDrainLimit bounds how much of a failed response's body NewReader reads
+// so the connection can be reused. A longer body closes the connection
+// instead: HTTPBucket reads whatever URL it is given, and an error body has no
+// size limit of its own.
+const httpDrainLimit = 64 << 10
+
 // HTTPBucket implements Reader for HTTP and HTTPS sources. It does not support
 // writes; use a different backend for upload destinations.
 type HTTPBucket struct {
@@ -58,7 +64,7 @@ func (h *HTTPBucket) NewReader(ctx context.Context, path string) (io.ReadCloser,
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		io.Copy(io.Discard, resp.Body)
+		io.Copy(io.Discard, io.LimitReader(resp.Body, httpDrainLimit))
 		resp.Body.Close()
 		return nil, fmt.Errorf("GET %s: %s", u.Redacted(), resp.Status)
 	}

@@ -399,6 +399,40 @@ func TestHTTPBucket_NonSuccessStatus(t *testing.T) {
 	}
 }
 
+// TestHTTPBucket_LongErrorBodyIsNotReadToTheEnd pins that a non-2xx response
+// is not drained whole: the server, not the caller, decides its length.
+func TestHTTPBucket_LongErrorBodyIsNotReadToTheEnd(t *testing.T) {
+	const bodySize = 256 << 20
+	sent := make(chan int, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		chunk := bytes.Repeat([]byte("x"), 64<<10)
+		n := 0
+		for n < bodySize {
+			m, err := w.Write(chunk)
+			n += m
+			if err != nil {
+				break
+			}
+		}
+		sent <- n
+	}))
+	defer srv.Close()
+
+	bucket, err := simplecloud.NewHTTPBucket(nil, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bucket.NewReader(ctx, "/broken"); err == nil {
+		t.Fatal("expected an error for a 500")
+	}
+	// Socket buffers let the server get some way past what was read; the
+	// whole body getting through means it was drained to the end.
+	if n := <-sent; n >= bodySize {
+		t.Errorf("server sent all %d bytes of its error body; NewReader drained it whole", n)
+	}
+}
+
 func TestHTTPBucket_BasePathPrefix(t *testing.T) {
 	// A base URL with a path prefix should be preserved; the per-call path is
 	// joined onto it rather than replacing it.
