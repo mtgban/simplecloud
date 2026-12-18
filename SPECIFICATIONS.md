@@ -259,8 +259,11 @@ abandoned GCS upload leaves nothing billable, unlike S3 and B2 parts.
 `errors.As` keep working — `os.ErrNotExist` survives, and a test asserts it.
 The thin backend methods return SDK errors unwrapped.
 
-Cloud `NewReader`/`NewWriter` return a nil error eagerly; the handles are
-lazy, so failures surface on first `Read`, `Write` or `Close`.
+Cloud `NewReader` fails on a missing object with the SDK's error: S3 and GCS
+send the read's request at open, and B2, whose reader starts downloading only
+on its first `Read`, looks the object up first (`Object.Attrs`). Cloud
+`NewWriter` returns a nil error eagerly; the handle is lazy, so failures
+surface on first `Write` or `Close`.
 
 ## 8. `Open` — scheme dispatch
 

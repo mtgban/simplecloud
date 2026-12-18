@@ -51,11 +51,20 @@ func NewB2Client(ctx context.Context, accessKey, secretKey, bucketName string) (
 // NewReader opens the object at path in the bucket for reading. A leading slash
 // is stripped: blazer interpolates the name straight into the object URL path,
 // so "/foo" would create an object literally named "/foo".
+//
+// blazer's reader only starts downloading on its first Read, so NewReader looks
+// the object up first: a missing one fails here with blazer's error, as it does
+// on S3 and GCS.
 func (b *B2Bucket) NewReader(ctx context.Context, path string) (io.ReadCloser, error) {
 	src := strings.TrimLeft(path, "/")
-	obj := b.Bucket.Object(src).NewReader(ctx)
-	obj.ConcurrentDownloads = b.ConcurrentDownloads
-	return obj, nil
+	obj := b.Bucket.Object(src)
+	_, err := obj.Attrs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reader := obj.NewReader(ctx)
+	reader.ConcurrentDownloads = b.ConcurrentDownloads
+	return reader, nil
 }
 
 // NewWriter opens the object at path in the bucket for writing. A leading slash

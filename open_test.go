@@ -112,7 +112,7 @@ func TestOpen_B2(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = orig })
 
 	creds := simplecloud.WithB2Credentials("open-id", "open-key")
-	r, err := simplecloud.Open(ctx, "b2://bucket/obj.txt", creds)
+	r, err := simplecloud.Open(ctx, "b2://bucket/stored.txt", creds)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,10 @@ package simplecloud_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Backblaze/blazer/b2"
 	"github.com/mtgban/simplecloud"
@@ -495,9 +499,9 @@ type b2Calls struct {
 
 // refusingB2 fakes just enough of the B2 HTTP API for blazer to open a bucket
 // and start an upload, small or large, then refuses the upload itself. It
-// answers listings through serveB2List and serveB2Versions, and deletes
-// through serveB2Delete, and records what reached it. opts go to blazer's
-// client.
+// answers listings through serveB2List and serveB2Versions, deletes through
+// serveB2Delete, and downloads and their lookups through serveB2Download and
+// serveB2FileInfo, and records what reached it. opts go to blazer's client.
 func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *b2Calls) {
 	t.Helper()
 	calls := new(b2Calls)
@@ -525,7 +529,13 @@ func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *
 			serveB2Versions(w, r)
 		case "/b2api/v4/b2_delete_file_version":
 			serveB2Delete(w, r, calls)
+		case "/b2api/v4/b2_get_file_info":
+			serveB2FileInfo(w, r)
 		default:
+			if name, ok := strings.CutPrefix(r.URL.Path, "/file/bucket/"); ok {
+				serveB2Download(w, r, name)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))
@@ -542,6 +552,76 @@ func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *
 		t.Fatal(err)
 	}
 	return &simplecloud.B2Bucket{Bucket: bucket}, calls
+}
+
+// b2Stored is what serveB2Download holds, by name; any other name is missing.
+var b2Stored = map[string]string{"stored.txt": "stored", "empty.txt": ""}
+
+// serveB2Download answers b2_download_file_by_name as B2 does: the object,
+// with the headers blazer reads, or B2's 404 for a name it does not hold.
+func serveB2Download(w http.ResponseWriter, r *http.Request, name string) {
+	body, found := b2Stored[name]
+	if !found {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"status": 404, "code": "not_found", "message": "File with such name does not exist."}`)
+		return
+	}
+	// A range past the end is refused, as B2 does, the empty object's too:
+	// ServeContent would serve a whole empty body
+	var start int
+	if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &start); err == nil && start >= len(body) && start > 0 {
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	w.Header().Set("X-Bz-File-Id", "id-"+name)
+	w.Header().Set("X-Bz-File-Name", name)
+	w.Header().Set("X-Bz-Content-Sha1", fmt.Sprintf("%x", sha1.Sum([]byte(body))))
+	w.Header().Set("Content-Type", "text/plain")
+	http.ServeContent(w, r, name, time.Time{}, strings.NewReader(body))
+}
+
+// serveB2FileInfo answers b2_get_file_info for an object serveB2Download holds,
+// whose id is its name after "id-".
+func serveB2FileInfo(w http.ResponseWriter, r *http.Request) {
+	var req struct{ FileID string }
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimPrefix(req.FileID, "id-")
+	body, found := b2Stored[name]
+	if !found {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"status": 404, "code": "not_found", "message": "File not present: `+req.FileID+`"}`)
+		return
+	}
+	io.WriteString(w, fmt.Sprintf(`{"fileId": %q, "fileName": %q, "contentLength": %d, "contentSha1": "%x", "contentType": "text/plain", "fileInfo": {}, "action": "upload", "uploadTimestamp": 0}`,
+		req.FileID, name, len(body), sha1.Sum([]byte(body))))
+}
+
+// NewReader opens a B2 object and fails at once on one that is missing, as
+// the S3 and GCS backends do, with blazer's own not-found error; the reader
+// still gives the whole object, the empty one included.
+func TestB2Bucket_NewReaderFailsOnAMissingObject(t *testing.T) {
+	bucket, _ := refusingB2(t)
+
+	_, err := bucket.NewReader(ctx, "missing.json")
+	if err == nil || !b2.IsNotExist(err) {
+		t.Errorf("NewReader of a missing object: %v, want B2's not-found", err)
+	}
+	for name, want := range b2Stored {
+		r, err := bucket.NewReader(ctx, "/"+name)
+		if err != nil {
+			t.Fatalf("NewReader(%q): %v", name, err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || string(got) != want {
+			t.Errorf("%s read %q, %v; want %q", name, got, err, want)
+		}
+		if err := r.Close(); err != nil {
+			t.Errorf("%s Close: %v", name, err)
+		}
+	}
 }
 
 // tinyChunks lowers blazer's large-file threshold to 8 bytes, so that a short
