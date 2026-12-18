@@ -148,6 +148,9 @@ func (f *fakeStore) serveS3Write(w http.ResponseWriter, r *http.Request) bool {
 		f.record("PutObject")
 		f.commit(key, body)
 		w.Header().Set("ETag", `"object"`)
+	case r.Method == http.MethodGet && q.Get("x-id") == "GetObject" && key == refusedPrefix:
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `<Error><Code>AccessDenied</Code><Message>refused</Message></Error>`)
 	case r.Method == http.MethodGet && q.Get("x-id") == "GetObject":
 		data, ok := f.object(key)
 		if !ok {
@@ -184,6 +187,8 @@ func (f *fakeStore) serveGCSWrite(w http.ResponseWriter, r *http.Request) bool {
 		f.record("start resumable")
 		f.start("session-1", q.Get("name"))
 		w.Header().Set("Location", "http://"+r.Host+"/upload/session?upload_id=session-1")
+	case r.Method == http.MethodGet && r.URL.Path == "/bucket/"+refusedPrefix:
+		http.Error(w, "refused", http.StatusForbidden)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/bucket/"):
 		data, ok := f.object(strings.TrimPrefix(r.URL.Path, "/bucket/"))
 		if !ok {

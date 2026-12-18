@@ -79,6 +79,9 @@ func (s *S3Bucket) NewReader(ctx context.Context, path string) (io.ReadCloser, e
 		Bucket: &s.Bucket,
 		Key:    &key,
 	})
+	if isNoSuchKey(err) {
+		return nil, notExist(err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -96,11 +99,16 @@ func (s *S3Bucket) Delete(ctx context.Context, path string) error {
 		Bucket: &s.Bucket,
 		Key:    &key,
 	})
-	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchKey" {
+	if isNoSuchKey(err) {
 		return nil
 	}
 	return err
+}
+
+// isNoSuchKey reports whether err is S3's answer for a missing object.
+func isNoSuchKey(err error) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchKey"
 }
 
 // List iterates over objects in the bucket whose key begins with prefix. The
