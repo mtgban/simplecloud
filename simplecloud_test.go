@@ -531,6 +531,8 @@ func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *
 			serveB2Delete(w, r, calls)
 		case "/b2api/v4/b2_get_file_info":
 			serveB2FileInfo(w, r)
+		case "/b2api/v4/b2_download_file_by_id":
+			serveB2Download(w, r, strings.TrimPrefix(r.URL.Query().Get("fileId"), "id-"))
 		default:
 			if name, ok := strings.CutPrefix(r.URL.Path, "/file/bucket/"); ok {
 				serveB2Download(w, r, name)
@@ -557,8 +559,9 @@ func refusingB2(t *testing.T, opts ...b2.ClientOption) (*simplecloud.B2Bucket, *
 // b2Stored is what serveB2Download holds, by name; any other name is missing.
 var b2Stored = map[string]string{"stored.txt": "stored", "empty.txt": ""}
 
-// serveB2Download answers b2_download_file_by_name as B2 does: the object,
-// with the headers blazer reads, or B2's 404 for a name it does not hold.
+// serveB2Download answers b2_download_file_by_name, and b2_download_file_by_id
+// for the id serveB2FileInfo gives, as B2 does: the object, with the headers
+// blazer reads, or B2's 404 for a name it does not hold.
 func serveB2Download(w http.ResponseWriter, r *http.Request, name string) {
 	body, found := b2Stored[name]
 	if !found {
