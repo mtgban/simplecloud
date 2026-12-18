@@ -257,13 +257,17 @@ abandoned GCS upload leaves nothing billable, unlike S3 and B2 parts.
 `InitReader`, `InitWriter`, `Copy` and `Open` wrap failures with `%w` and a
 `simplecloud:` prefix naming the operation and key, so `errors.Is` and
 `errors.As` keep working — `os.ErrNotExist` survives, and a test asserts it.
-The thin backend methods return SDK errors unwrapped.
+The thin backend methods return SDK errors unwrapped, with one exception.
 
-Cloud `NewReader` fails on a missing object with the SDK's error: S3 and GCS
-send the read's request at open, and B2, whose reader starts downloading only
-on its first `Read`, looks the object up first (`Object.Attrs`). Cloud
-`NewWriter` returns a nil error eagerly; the handle is lazy, so failures
-surface on first `Write` or `Close`.
+`NewReader` fails on a missing object with an error that is `os.ErrNotExist`
+on every backend and keeps the SDK's own (blazer's already is one), so a
+caller can tell "not there" from "could not be read": a refusal or an outage
+is not `os.ErrNotExist`. An HTTP 404 counts as missing.
+
+S3 and GCS send the read's request at open, and B2, whose reader starts
+downloading only on its first `Read`, looks the object up first
+(`Object.Attrs`). Cloud `NewWriter` returns a nil error eagerly; the handle is
+lazy, so failures surface on first `Write` or `Close`.
 
 ## 8. `Open` — scheme dispatch
 

@@ -563,6 +563,11 @@ var b2Stored = map[string]string{"stored.txt": "stored", "empty.txt": ""}
 // for the id serveB2FileInfo gives, as B2 does: the object, with the headers
 // blazer reads, or B2's 404 for a name it does not hold.
 func serveB2Download(w http.ResponseWriter, r *http.Request, name string) {
+	if name == refusedPrefix {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `{"status": 403, "code": "access_denied", "message": "refused"}`)
+		return
+	}
 	body, found := b2Stored[name]
 	if !found {
 		w.WriteHeader(http.StatusNotFound)
@@ -602,16 +607,55 @@ func serveB2FileInfo(w http.ResponseWriter, r *http.Request) {
 		req.FileID, name, len(body), sha1.Sum([]byte(body))))
 }
 
-// NewReader opens a B2 object and fails at once on one that is missing, as
-// the S3 and GCS backends do, with blazer's own not-found error; the reader
-// still gives the whole object, the empty one included.
-func TestB2Bucket_NewReaderFailsOnAMissingObject(t *testing.T) {
-	bucket, _ := refusingB2(t)
-
-	_, err := bucket.NewReader(ctx, "missing.json")
-	if err == nil || !b2.IsNotExist(err) {
-		t.Errorf("NewReader of a missing object: %v, want B2's not-found", err)
+// Every backend opens a missing object as os.ErrNotExist, through InitReader
+// too, and a refused one as an error that is not.
+func TestNewReader_MissingIsErrNotExist(t *testing.T) {
+	backends := []struct {
+		name string
+		new  func(t *testing.T) simplecloud.Reader
+	}{
+		{"s3", func(t *testing.T) simplecloud.Reader { b, _ := listingS3(t); return b }},
+		{"gcs", func(t *testing.T) simplecloud.Reader { b, _ := listingGCS(t); return b }},
+		{"b2", func(t *testing.T) simplecloud.Reader { b, _ := refusingB2(t); return b }},
+		{"http", func(t *testing.T) simplecloud.Reader {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/"+missingKey {
+					http.NotFound(w, r)
+					return
+				}
+				http.Error(w, "refused", http.StatusForbidden)
+			}))
+			t.Cleanup(srv.Close)
+			b, err := simplecloud.NewHTTPBucket(nil, srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}},
 	}
+	for _, be := range backends {
+		t.Run(be.name, func(t *testing.T) {
+			bucket := be.new(t)
+			_, err := bucket.NewReader(ctx, missingKey)
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("NewReader of a missing object: %v, want os.ErrNotExist", err)
+			}
+			_, err = simplecloud.InitReader(ctx, bucket, missingKey)
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("InitReader of a missing object: %v, want os.ErrNotExist", err)
+			}
+			_, err = bucket.NewReader(ctx, refusedPrefix)
+			if err == nil || errors.Is(err, os.ErrNotExist) {
+				t.Errorf("NewReader of a refused object: %v, want an error that is not os.ErrNotExist", err)
+			}
+		})
+	}
+}
+
+// Looking a B2 object up before reading it leaves the read whole, the empty
+// object's included.
+func TestB2Bucket_NewReaderReadsWholeObjects(t *testing.T) {
+	bucket, _ := refusingB2(t)
 	for name, want := range b2Stored {
 		r, err := bucket.NewReader(ctx, "/"+name)
 		if err != nil {

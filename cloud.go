@@ -11,16 +11,26 @@ package simplecloud
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
+	"os"
 	"time"
 )
 
 // Reader is implemented by any storage backend that supports object reads.
 type Reader interface {
 	// NewReader opens the object at path for reading. The caller must close
-	// the returned ReadCloser when done.
+	// the returned ReadCloser when done. An object that does not exist is an
+	// error for which errors.Is(err, os.ErrNotExist) holds.
 	NewReader(context.Context, string) (io.ReadCloser, error)
+}
+
+// notExist marks a backend's own error for a missing object as
+// os.ErrNotExist, keeping the original for errors.As. blazer's error for one
+// is os.ErrNotExist already.
+func notExist(err error) error {
+	return fmt.Errorf("%w: %w", os.ErrNotExist, err)
 }
 
 // Writer is implemented by any storage backend that supports object writes.
